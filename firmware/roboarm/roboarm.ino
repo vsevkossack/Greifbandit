@@ -15,6 +15,31 @@ int pos[6] = {90, 90, 90, 90, 90, 90};
 const int SERVO_PINS[6] = {4, 5, 6, 7, 8, 9};
 const int SERVO_FALLBACK_PINS[6] = {4, 5, 6, 7, 18, 19};
 const int SERVO_COUNT = 6;
+const int MOVE_STEP = 3;
+const int MOTION_TICK_MS = 25;
+
+const int AXIS_X_SERVO = 4;
+const int AXIS_Y_SERVO = 5;
+const int AXIS_Z_SERVO = 2;
+const int WRIST_SERVO = 1;
+const int ROTATION_SERVO = 3;
+const int GRIPPER_SERVO = 0;
+
+const int SERVO_SPEED_X = 2;
+const int SERVO_SPEED_Y = 2;
+const int SERVO_SPEED_Z = 2;
+const int SERVO_SPEED_WRIST = 2;
+const int SERVO_SPEED_ROT = 2;
+const int SERVO_SPEED_GRIP = 2;
+
+struct MotionState {
+  int target[SERVO_COUNT];
+  int speed[SERVO_COUNT];
+  bool active;
+  uint32_t lastUpdate;
+};
+
+MotionState motionState;
 
 // HW-95 / Motorsteuerung (Tank-Style: links/rechts separat)
 // Wähle hier freie GPIOs, die nicht in SERVO_PINS liegen.
@@ -128,7 +153,11 @@ void setup() {
 
   for (int i = 0; i < SERVO_COUNT; i++) {
     attachServo(i);
+    motionState.target[i] = pos[i];
+    motionState.speed[i] = 0;
   }
+  motionState.active = false;
+  motionState.lastUpdate = 0;
 
   Serial.printf("Aktive Servos: %d von %d\n", activeServoCount, SERVO_COUNT);
   delay(500);
@@ -137,6 +166,7 @@ void setup() {
 
 void loop() {
   updateStatusLed();
+  updateSynchronizedMotion();
 
   if (Serial.available() > 0) {
     String cmd = Serial.readStringUntil('\n');
@@ -174,14 +204,23 @@ void printHelp() {
   Serial.println("  RELEASE  -> Finger wieder offen");
   Serial.println("  P 30 60 90 120 150 90");
   Serial.println("           -> alle Servos gleichzeitig setzen");
+  Serial.println("  ALL180   -> alle Servos auf max. Winkel (Servo 3 max 40)");
   Serial.println("  S 2 45   -> Servo 2 auf 45");
   Serial.println("  M 2 45   -> gleicher Befehl wie S: einzelner Motor");
-  Serial.println("  F        -> vorwaerts");
-  Serial.println("  B        -> rueckwaerts");
-  Serial.println("  L        -> links drehen");
-  Serial.println("  R        -> rechts drehen");
+  Serial.println("  DRIVE_F  -> Vorwaerts (Motor)");
+  Serial.println("  DRIVE_B  -> Rueckwaerts (Motor)");
+  Serial.println("  DRIVE_L  -> Links drehen (Motor)");
+  Serial.println("  DRIVE_R  -> Rechts drehen (Motor)");
   Serial.println("  STOP     -> motoren aus");
+  Serial.println("  KEYBOARD -> Live-Tastenmodus anzeigen");
   Serial.println("  HELP     -> Hilfe anzeigen");
+  Serial.println("Live-Tastenmodus:");
+  Serial.println("  Pfeil links/rechts -> X-Schiene (+/-)");
+  Serial.println("  Pfeil hoch/runter -> Z-Schiene (+/-)");
+  Serial.println("  W / S -> Z-Achse (+/-) (Alternative)");
+  Serial.println("  R / F -> Handgelenk (+/-)");
+  Serial.println("  Q / E -> Greifer drehen (+/-)");
+  Serial.println("  A / D -> Greifer öffnen/schließen");
   Serial.println("-------------------------");
 }
 
@@ -206,16 +245,177 @@ void moveRobot(int leftDir, int rightDir, int speedLeft, int speedRight) {
   analogWrite(MOTOR_RIGHT_PWM, abs(speedRight));
 }
 
+void updateSynchronizedMotion() {
+  if (!motionState.active) {
+    return;
+  }
+
+  uint32_t now = millis();
+  if (now - motionState.lastUpdate < MOTION_TICK_MS) {
+    return;
+  }
+
+  motionState.lastUpdate = now;
+  bool stillMoving = false;
+
+  for (int i = 0; i < SERVO_COUNT; i++) {
+    if (!servoValid[i]) {
+      continue;
+    }
+
+    int diff = motionState.target[i] - pos[i];
+    if (diff == 0) {
+      continue;
+    }
+
+    stillMoving = true;
+    int moveStep = abs(diff) < motionState.speed[i] ? abs(diff) : motionState.speed[i];
+    if (diff > 0) {
+      pos[i] += moveStep;
+    } else {
+      pos[i] -= moveStep;
+    }
+    s[i].write(pos[i]);
+  }
+
+  if (!stillMoving) {
+    motionState.active = false;
+  }
+
+  if (motionState.active && motionState.target[FINGER_SERVO_INDEX] == pos[FINGER_SERVO_INDEX]) {
+    fingerClosed = (pos[FINGER_SERVO_INDEX] >= FINGER_GRIP_ANGLE);
+  }
+}
+
+void queueServoMove(int servoIndex, int targetAngle, int speed) {
+  if (servoIndex < 0 || servoIndex >= SERVO_COUNT) {
+    Serial.println("Servo-Index außerhalb des gültigen Bereichs.");
+    return;
+  }
+
+  if (!servoValid[servoIndex]) {
+    Serial.printf("Servo %d ist nicht aktiv.\n", servoIndex);
+    return;
+  }
+
+  motionState.target[servoIndex] = clampServoAngle(servoIndex, targetAngle);
+  motionState.speed[servoIndex] = constrain(speed, 1, 10);
+  motionState.active = true;
+}
+
+void moveAxisServo(int servoIndex, int delta) {
+  int target = clampServoAngle(servoIndex, pos[servoIndex] + delta);
+  int speed = 0;
+
+  if (servoIndex == AXIS_X_SERVO) speed = SERVO_SPEED_X;
+  else if (servoIndex == AXIS_Y_SERVO) speed = SERVO_SPEED_Y;
+  else if (servoIndex == AXIS_Z_SERVO) speed = SERVO_SPEED_Z;
+  else if (servoIndex == WRIST_SERVO) speed = SERVO_SPEED_WRIST;
+  else if (servoIndex == ROTATION_SERVO) speed = SERVO_SPEED_ROT;
+  else if (servoIndex == GRIPPER_SERVO) speed = SERVO_SPEED_GRIP;
+
+  queueServoMove(servoIndex, target, speed);
+}
+
+void printKeyboardHelp() {
+  Serial.println("Live-Tastenmodus aktiv");
+  Serial.println("  W / S             -> Y-Achse vor/zurueck");
+  Serial.println("  A / D             -> X-Achse links/rechts");
+  Serial.println("  Space             -> Z-Achse hoch");
+  Serial.println("  Shift             -> Z-Achse runter");
+  Serial.println("  Q                 -> Beenden");
+  Serial.println("  H                 -> Hilfe");
+}
+
+void handleKeyCommand(char key) {
+  switch (toupper((unsigned char)key)) {
+    case 'W':
+      moveAxisServo(AXIS_Y_SERVO, MOVE_STEP);
+      Serial.println("Y-Achse +");
+      break;
+    case 'S':
+      moveAxisServo(AXIS_Y_SERVO, -MOVE_STEP);
+      Serial.println("Y-Achse -");
+      break;
+    case 'A':
+      moveAxisServo(AXIS_X_SERVO, -MOVE_STEP);
+      Serial.println("X-Achse -");
+      break;
+    case 'D':
+      moveAxisServo(AXIS_X_SERVO, MOVE_STEP);
+      Serial.println("X-Achse +");
+      break;
+    case ' ':
+      moveAxisServo(AXIS_Z_SERVO, MOVE_STEP);
+      Serial.println("Z-Achse +");
+      break;
+    case 'H':
+      printKeyboardHelp();
+      break;
+    default:
+      Serial.printf("Tastenbefehl ignoriert: %c\n", key);
+      break;
+  }
+}
+
 void executeCommand(String command) {
   if (command.length() == 0) {
     return;
   }
 
+  command.trim();
   command.toUpperCase();
+
+  if (command == "UP") {
+    moveAxisServo(AXIS_Y_SERVO, MOVE_STEP);
+    Serial.println("Y-Achse +");
+    return;
+  }
+
+  if (command == "DOWN") {
+    moveAxisServo(AXIS_Y_SERVO, -MOVE_STEP);
+    Serial.println("Y-Achse -");
+    return;
+  }
+
+  if (command == "LEFT") {
+    moveAxisServo(AXIS_X_SERVO, -MOVE_STEP);
+    Serial.println("X-Achse -");
+    return;
+  }
+
+  if (command == "RIGHT") {
+    moveAxisServo(AXIS_X_SERVO, MOVE_STEP);
+    Serial.println("X-Achse +");
+    return;
+  }
+
+  if (command == "SPACE") {
+    moveAxisServo(AXIS_Z_SERVO, MOVE_STEP);
+    Serial.println("Z-Achse +");
+    return;
+  }
+
+  if (command == "SHIFT") {
+    moveAxisServo(AXIS_Z_SERVO, -MOVE_STEP);
+    Serial.println("Z-Achse -");
+    return;
+  }
+
+  if (command.length() == 1) {
+    handleKeyCommand(command.charAt(0));
+    return;
+  }
 
   if (command == "HOME") {
     setAllServos(90, 90, 90, 90, 90, 90);
     Serial.println("Home gesetzt");
+    return;
+  }
+
+  if (command == "ALL180" || command == "MAX") {
+    setAllServos(180, 180, 180, 180, 180, 180);
+    Serial.println("Alle Servos auf Maximalwinkel gesetzt");
     return;
   }
 
@@ -279,27 +479,32 @@ void executeCommand(String command) {
     return;
   }
 
-  if (command == "F") {
+  if (command == "DRIVE_F") {
     moveRobot(1, 1, 200, 200);
     Serial.println("Vorwaerts");
     return;
   }
 
-  if (command == "B") {
+  if (command == "DRIVE_B") {
     moveRobot(-1, -1, 200, 200);
     Serial.println("Rueckwaerts");
     return;
   }
 
-  if (command == "L") {
+  if (command == "DRIVE_L") {
     moveRobot(-1, 1, 180, 180);
     Serial.println("Links");
     return;
   }
 
-  if (command == "R") {
+  if (command == "DRIVE_R") {
     moveRobot(1, -1, 180, 180);
     Serial.println("Rechts");
+    return;
+  }
+
+  if (command == "KEYBOARD") {
+    printKeyboardHelp();
     return;
   }
 

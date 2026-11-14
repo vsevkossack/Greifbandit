@@ -5,6 +5,13 @@ import urllib.request
 import numpy as np
 import cv2
 
+
+def prepare_frame_for_display(frame):
+    if frame is None:
+        return None
+    return cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Greifbandit ESP32 camera viewer")
     parser.add_argument("--url", default="http://192.168.4", help="URL to the camera stream")
@@ -37,6 +44,7 @@ def main():
                 frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                 
                 if frame is not None:
+                    frame = prepare_frame_for_display(frame)
                     # Виводимо картинку у вікно
                     cv2.imshow(args.window, frame)
                     

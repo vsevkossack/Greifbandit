@@ -8,6 +8,12 @@ import numpy as np
 import serial
 
 
+def prepare_frame_for_display(frame):
+    if frame is None:
+        return None
+    return cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+
+
 def read_usb_jpeg_frames(port, baud=115200, timeout=1.0):
     ser = serial.Serial(port, baud, timeout=timeout)
     buffer = bytearray()
@@ -71,6 +77,7 @@ def main():
 
     try:
         for frame in read_usb_jpeg_frames(port, baud=args.baud):
+            frame = prepare_frame_for_display(frame)
             cv2.imshow(args.window, frame)
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):
