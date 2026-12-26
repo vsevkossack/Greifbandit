@@ -50,6 +50,7 @@ const int MOTOR_RIGHT_FWD = 12;
 const int MOTOR_RIGHT_BWD = 13;
 const int MOTOR_LEFT_PWM = 14;
 const int MOTOR_RIGHT_PWM = 15;
+bool motorsStopped = false;
 
 bool servoValid[6] = {false, false, false, false, false, false};
 int activeServoCount = 0;
@@ -236,7 +237,10 @@ void stopRobot() {
   digitalWrite(MOTOR_RIGHT_BWD, LOW);
   analogWrite(MOTOR_LEFT_PWM, 0);
   analogWrite(MOTOR_RIGHT_PWM, 0);
-  Serial.println("Roboter gestoppt");
+  if (!motorsStopped) {
+    Serial.println("Roboter gestoppt");
+    motorsStopped = true;
+  }
 }
 
 void moveRobot(int leftDir, int rightDir, int speedLeft, int speedRight) {
@@ -248,6 +252,7 @@ void moveRobot(int leftDir, int rightDir, int speedLeft, int speedRight) {
 
   analogWrite(MOTOR_LEFT_PWM, abs(speedLeft));
   analogWrite(MOTOR_RIGHT_PWM, abs(speedRight));
+  motorsStopped = false;
 }
 
 void updateSynchronizedMotion() {

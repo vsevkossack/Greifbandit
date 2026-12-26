@@ -133,6 +133,14 @@ def build_shoulder_axis_command(axis: int, angle: int) -> str:
     return f"M {physical_index} {clamp_servo_angle(servo_index, angle)}"
 
 
+def should_send_drive_command(last_command: str | None, command: str, repeat: bool = False) -> bool:
+    if command == "STOP":
+        return repeat is False and last_command != "STOP"
+    if repeat:
+        return True
+    return last_command != command
+
+
 def run_controller(devices: list[str], port: str, baudrate: int, repeat_interval: float) -> None:
     ser = serial.Serial(port, baudrate, timeout=0.1)
     handles = [open(path, "rb", buffering=0) for path in devices]
@@ -145,6 +153,7 @@ def run_controller(devices: list[str], port: str, baudrate: int, repeat_interval
     wheel_steering: dict[int, int] = {}
     arm_angles = {0: 90, 1: 90, 2: 90, 4: 90}
     control_mode = "DRIVE"
+    last_drive_command: str | None = None
 
     print("RoboArm Fahr- und Armsteuerung")
     print("Geräte:", ", ".join(devices))
@@ -154,10 +163,19 @@ def run_controller(devices: list[str], port: str, baudrate: int, repeat_interval
     def send(cmd: str) -> None:
         ser.write((cmd + "\n").encode("ascii"))
         ser.flush()
+        if cmd.startswith("M ") or cmd.startswith("DRIVE_"):
+            print(f"SENDE: {cmd}")
+
+    def send_drive(cmd: str, repeat: bool = False) -> None:
+        nonlocal last_drive_command
+        if should_send_drive_command(last_drive_command, cmd, repeat):
+            send(cmd)
+            last_drive_command = cmd
 
     def move_arm_motor(physical_index: int, direction: int) -> None:
+        servo_index = physical_index
         angle = clamp_servo_angle(
-            4 if physical_index == 4 else 3 if physical_index == 2 else 0,
+            servo_index,
             arm_angles[physical_index] + direction * 3,
         )
         arm_angles[physical_index] = angle
@@ -171,6 +189,11 @@ def run_controller(devices: list[str], port: str, baudrate: int, repeat_interval
 
         while True:
             now = time.monotonic()
+
+            if ser.in_waiting:
+                response = ser.readline().decode("ascii", errors="replace").strip()
+                if response:
+                    print(f"ESP32: {response}")
 
             for key, _ in selector.select(timeout=0.02):
                 device_index = key.data
@@ -191,24 +214,27 @@ def run_controller(devices: list[str], port: str, baudrate: int, repeat_interval
                             wheel_steering[device_index] = direction
                         else:
                             wheel_throttle[device_index] = direction
-                        send(build_drive_command(
+                        send_drive(build_drive_command(
                             wheel_throttle.get(device_index, 0),
                             wheel_steering.get(device_index, 0),
                         ))
-                    elif control_mode == "ARM" and number == 0:
-                        axis_states[(device_index, number)] = direction
-                        last_axis_repeat[(device_index, number)] = now
-                        if direction < 0:
-                            send("DRIVE_L")
-                        elif direction > 0:
-                            send("DRIVE_R")
-                        else:
-                            send("STOP")
+                    elif control_mode == "ARM" and number in (0, 1):
+                        if number == 0:
+                            axis_states[(device_index, number)] = direction
+                            last_axis_repeat[(device_index, number)] = now
+                            if direction < 0:
+                                send_drive("DRIVE_L")
+                            elif direction > 0:
+                                send_drive("DRIVE_R")
+                            else:
+                                send_drive("STOP")
+                        elif direction == 0:
+                            send_drive("STOP")
 
                 elif event_type & JS_EVENT_BUTTON:
                     if number == 8 and value:
                         control_mode = toggle_control_mode(control_mode)
-                        send("STOP")
+                        send_drive("STOP")
                         wheel_throttle.clear()
                         wheel_steering.clear()
                         axis_states.clear()
@@ -243,12 +269,12 @@ def run_controller(devices: list[str], port: str, baudrate: int, repeat_interval
             for (device_index, axis), direction in list(axis_states.items()):
                 if now - last_axis_repeat[(device_index, axis)] >= repeat_interval:
                     if control_mode == "DRIVE" and axis in (0, 1):
-                        send(build_drive_command(
+                        send_drive(build_drive_command(
                             wheel_throttle.get(device_index, 0),
                             wheel_steering.get(device_index, 0),
-                        ))
+                        ), repeat=True)
                     elif control_mode == "ARM" and axis == 0 and direction:
-                        send("DRIVE_L" if direction < 0 else "DRIVE_R")
+                        send_drive("DRIVE_L" if direction < 0 else "DRIVE_R", repeat=True)
                     last_axis_repeat[(device_index, axis)] = now
 
             for (device_index, button), _ in list(arm_button_states.items()):
@@ -276,7 +302,7 @@ def run_controller(devices: list[str], port: str, baudrate: int, repeat_interval
     except KeyboardInterrupt:
         print("\nEinzelmotor-Steuerung beendet")
     finally:
-        send("STOP")
+        send_drive("STOP")
         ser.close()
         for handle in handles:
             handle.close()

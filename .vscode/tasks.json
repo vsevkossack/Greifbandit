@@ -259,6 +259,28 @@
             "panel": "dedicated",
             "clear": true
         }
+    },
+    {
+        "label": "Start RoboArm Joystick Control",
+        "type": "shell",
+        "command": "python3",
+        "args": [
+            "/home/seva/Projects/Greifbandit/vision/roboarm_joystick.py",
+            "--port",
+            "/dev/ttyACM0"
+        ],
+        "options": {
+            "cwd": "/home/seva/Projects/Greifbandit"
+        },
+        "group": {
+            "kind": "build"
+        },
+        "problemMatcher": [],
+        "presentation": {
+            "reveal": "always",
+            "panel": "dedicated",
+            "clear": true
+        }
     }
 ]
 }

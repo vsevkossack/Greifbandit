@@ -50,6 +50,16 @@ def test_axis_1_builds_wheel_commands():
     assert module.build_drive_command(0) == "STOP"
 
 
+def test_drive_command_suppresses_repeated_stop():
+    assert module.should_send_drive_command(None, "STOP") is True
+    assert module.should_send_drive_command("STOP", "STOP") is False
+
+
+def test_drive_command_repeats_movement_but_not_stop():
+    assert module.should_send_drive_command("DRIVE_F", "DRIVE_F", repeat=True) is True
+    assert module.should_send_drive_command("STOP", "STOP", repeat=True) is False
+
+
 def test_axes_0_and_1_build_wheel_commands():
     assert module.build_drive_command(-1, 0) == "DRIVE_F"
     assert module.build_drive_command(1, 0) == "DRIVE_B"
