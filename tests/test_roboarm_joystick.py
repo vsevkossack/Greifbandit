@@ -1,0 +1,72 @@
+import importlib.util
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE_PATH = ROOT / "vision" / "roboarm_joystick.py"
+
+spec = importlib.util.spec_from_file_location("roboarm_joystick", MODULE_PATH)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+def test_normalize_axis_respects_deadzone():
+    assert module.normalize_axis(0) == 0
+    assert module.normalize_axis(1799) == 0
+    assert module.normalize_axis(1800) == 1
+    assert module.normalize_axis(-32767) == -1
+
+
+def test_button_commands_cover_controller_actions():
+    assert module.BUTTON_COMMANDS[0] == "OPEN"
+    assert module.BUTTON_COMMANDS[1] == "CLOSE"
+    assert module.BUTTON_COMMANDS[4] == "HOME"
+    assert module.BUTTON_COMMANDS[5] == "STOP"
+
+
+def test_js_event_struct_size():
+    assert module.JS_EVENT_SIZE == 8
+
+
+def test_single_motor_commands():
+    assert module.build_single_motor_command(0, 95) == "M 0 95"
+    assert module.build_single_motor_command(3, 200) == "M 4 180"
+    assert module.build_single_motor_command(4, 120) == "M 5 120"
+
+
+def test_motor_selection_wraps():
+    assert module.select_next_servo(4, 1) == 0
+    assert module.select_next_servo(0, -1) == 4
+
+
+def test_motor_names_and_limits():
+    assert len(module.SERVO_NAMES) == 5
+    assert len(module.SERVO_PHYSICAL_INDEXES) == 5
+    assert module.SERVO_PHYSICAL_INDEXES == [0, 1, 2, 4, 5]
+
+
+def test_axis_1_builds_wheel_commands():
+    assert module.build_drive_command(-1) == "DRIVE_F"
+    assert module.build_drive_command(1) == "DRIVE_B"
+    assert module.build_drive_command(0) == "STOP"
+
+
+def test_axes_0_and_1_build_wheel_commands():
+    assert module.build_drive_command(-1, 0) == "DRIVE_F"
+    assert module.build_drive_command(1, 0) == "DRIVE_B"
+    assert module.build_drive_command(0, -1) == "DRIVE_L"
+    assert module.build_drive_command(0, 1) == "DRIVE_R"
+    assert module.build_drive_command(-1, -1) == "DRIVE_FL"
+    assert module.build_drive_command(-1, 1) == "DRIVE_FR"
+    assert module.build_drive_command(1, -1) == "DRIVE_BL"
+    assert module.build_drive_command(1, 1) == "DRIVE_BR"
+    assert module.build_drive_command(0, 0) == "STOP"
+
+
+def test_control_mode_toggle_for_button_8():
+    assert module.toggle_control_mode("DRIVE") == "ARM"
+    assert module.toggle_control_mode("ARM") == "DRIVE"
+
+
+def test_shoulder_axes_use_rotation_and_lift_servos():
+    assert module.build_shoulder_axis_command(0, 95) == "M 5 95"
+    assert module.build_shoulder_axis_command(1, 120) == "M 4 120"

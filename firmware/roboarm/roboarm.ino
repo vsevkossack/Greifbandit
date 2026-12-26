@@ -9,12 +9,13 @@ int pos[6] = {90, 90, 90, 90, 90, 90};
 // Servo 0 = Finger -> GPIO 4
 // Servo 1 = Handgelenk -> GPIO 5
 // Servo 2 = Ellbogen 1 -> GPIO 6
-// Servo 3 = Ellbogen 2 -> GPIO 7
+// Servo 3 = Ellbogen 2 -> entfernt / nicht angeschlossen
 // Servo 4 = Schulter -> GPIO 8
 // Servo 5 = Schulter drehen -> GPIO 9
-const int SERVO_PINS[6] = {4, 5, 6, 7, 8, 9};
-const int SERVO_FALLBACK_PINS[6] = {4, 5, 6, 7, 18, 19};
+const int SERVO_PINS[6] = {4, 5, 6, -1, 8, 9};
+const int SERVO_FALLBACK_PINS[6] = {4, 5, 6, -1, 18, 19};
 const int SERVO_COUNT = 6;
+const int REMOVED_SERVO_INDEX = 3;
 const int MOVE_STEP = 3;
 const int MOTION_TICK_MS = 25;
 
@@ -152,6 +153,10 @@ void setup() {
   stopRobot();
 
   for (int i = 0; i < SERVO_COUNT; i++) {
+    if (i == REMOVED_SERVO_INDEX) {
+      servoValid[i] = false;
+      continue;
+    }
     attachServo(i);
     motionState.target[i] = pos[i];
     motionState.speed[i] = 0;
@@ -159,7 +164,7 @@ void setup() {
   motionState.active = false;
   motionState.lastUpdate = 0;
 
-  Serial.printf("Aktive Servos: %d von %d\n", activeServoCount, SERVO_COUNT);
+  Serial.printf("Aktive Servos: %d von 5\n", activeServoCount);
   delay(500);
   printHelp();
 }
@@ -320,7 +325,9 @@ void moveAxisServo(int servoIndex, int delta) {
 void printKeyboardHelp() {
   Serial.println("Live-Tastenmodus aktiv");
   Serial.println("  W / S             -> Y-Achse vor/zurueck");
-  Serial.println("  A / D             -> X-Achse links/rechts");
+  Serial.println("  A / D             -> Greifer oeffnen/schliessen");
+  Serial.println("  R / F             -> Handgelenk vor/zurueck");
+  Serial.println("  Q / E             -> Greifer drehen links/rechts");
   Serial.println("  Space             -> Z-Achse hoch");
   Serial.println("  Shift             -> Z-Achse runter");
   Serial.println("  Q                 -> Beenden");
@@ -338,12 +345,28 @@ void handleKeyCommand(char key) {
       Serial.println("Y-Achse -");
       break;
     case 'A':
-      moveAxisServo(AXIS_X_SERVO, -MOVE_STEP);
-      Serial.println("X-Achse -");
+      moveAxisServo(GRIPPER_SERVO, -MOVE_STEP);
+      Serial.println("Greifer oeffnen");
       break;
     case 'D':
-      moveAxisServo(AXIS_X_SERVO, MOVE_STEP);
-      Serial.println("X-Achse +");
+      moveAxisServo(GRIPPER_SERVO, MOVE_STEP);
+      Serial.println("Greifer schliessen");
+      break;
+    case 'R':
+      moveAxisServo(WRIST_SERVO, MOVE_STEP);
+      Serial.println("Handgelenk +");
+      break;
+    case 'F':
+      moveAxisServo(WRIST_SERVO, -MOVE_STEP);
+      Serial.println("Handgelenk -");
+      break;
+    case 'Q':
+      moveAxisServo(ROTATION_SERVO, -MOVE_STEP);
+      Serial.println("Greifer drehen -");
+      break;
+    case 'E':
+      moveAxisServo(ROTATION_SERVO, MOVE_STEP);
+      Serial.println("Greifer drehen +");
       break;
     case ' ':
       moveAxisServo(AXIS_Z_SERVO, MOVE_STEP);
@@ -503,6 +526,30 @@ void executeCommand(String command) {
     return;
   }
 
+  if (command == "DRIVE_FL") {
+    moveRobot(1, 1, 100, 200);
+    Serial.println("Vorwaerts links");
+    return;
+  }
+
+  if (command == "DRIVE_FR") {
+    moveRobot(1, 1, 200, 100);
+    Serial.println("Vorwaerts rechts");
+    return;
+  }
+
+  if (command == "DRIVE_BL") {
+    moveRobot(-1, -1, 100, 200);
+    Serial.println("Rueckwaerts links");
+    return;
+  }
+
+  if (command == "DRIVE_BR") {
+    moveRobot(-1, -1, 200, 100);
+    Serial.println("Rueckwaerts rechts");
+    return;
+  }
+
   if (command == "KEYBOARD") {
     printKeyboardHelp();
     return;
@@ -654,6 +701,12 @@ void setSingleServoFromSerial(String command) {
   command.toCharArray(buffer, sizeof(buffer));
 
   char *token = strtok(buffer, " ");
+  if (token == NULL) {
+    Serial.println("Format: S <servoIndex> <winkel>");
+    return;
+  }
+
+  token = strtok(NULL, " ");
   if (token == NULL) {
     Serial.println("Format: S <servoIndex> <winkel>");
     return;
