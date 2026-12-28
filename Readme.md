@@ -425,6 +425,12 @@ Greifbandit/
 
 ---
 
+# Dokumentation
+
+Projektbezogene Konzepte und technische Anforderungen befinden sich in [Docs/](Docs/README.md).
+
+---
+
 # Firmware
 
 Die Firmware ist als eigener Bereich dokumentiert: [firmware/README.md](firmware/README.md)
