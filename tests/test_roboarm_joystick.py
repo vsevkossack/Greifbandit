@@ -17,10 +17,16 @@ def test_normalize_axis_respects_deadzone():
 
 
 def test_button_commands_cover_controller_actions():
-    assert module.BUTTON_COMMANDS[0] == "OPEN"
-    assert module.BUTTON_COMMANDS[1] == "CLOSE"
-    assert module.BUTTON_COMMANDS[4] == "HOME"
-    assert module.BUTTON_COMMANDS[5] == "STOP"
+    assert module.BUTTON_COMMANDS[0] == "GRIPPER_OPEN"
+    assert module.BUTTON_COMMANDS[2] == "GRIPPER_CLOSE"
+    assert module.BUTTON_COMMANDS[1] == "WRIST_NEGATIVE"
+    assert module.BUTTON_COMMANDS[3] == "WRIST_POSITIVE"
+    assert module.BUTTON_COMMANDS[4] == "SHOULDER_UP"
+    assert module.BUTTON_COMMANDS[6] == "SHOULDER_DOWN"
+    assert module.BUTTON_COMMANDS[5] == "ELBOW_UP"
+    assert module.BUTTON_COMMANDS[7] == "ELBOW_DOWN"
+    assert module.BUTTON_COMMANDS[8] == "MODE"
+    assert module.BUTTON_COMMANDS[9] == "HOME"
 
 
 def test_js_event_struct_size():
@@ -31,6 +37,7 @@ def test_single_motor_commands():
     assert module.build_single_motor_command(0, 95) == "M 0 95"
     assert module.build_single_motor_command(3, 200) == "M 4 180"
     assert module.build_single_motor_command(4, 120) == "M 5 120"
+    assert module.build_single_motor_command(4, -1) == "M 5 0"
 
 
 def test_motor_selection_wraps():
@@ -80,3 +87,8 @@ def test_control_mode_toggle_for_button_8():
 def test_shoulder_axes_use_rotation_and_lift_servos():
     assert module.build_shoulder_axis_command(0, 95) == "M 5 95"
     assert module.build_shoulder_axis_command(1, 120) == "M 4 120"
+
+
+def test_physical_servo_limit_lookup():
+    assert module.servo_limit_index(0) == 0
+    assert module.servo_limit_index(5) == 4

@@ -6,14 +6,13 @@ int pos[6] = {90, 90, 90, 90, 90, 90};
 
 // ESP32-S3 Servo-Pins
 // Reale Hardware-Reihenfolge:
-// Servo 0 = Finger -> GPIO 4
-// Servo 1 = Handgelenk -> GPIO 5
-// Servo 2 = Ellbogen 1 -> GPIO 6
+// Servo 0 = Greifer -> GPIO 5
+// Servo 1 = Handgelenk -> GPIO 7
+// Servo 2 = Ellbogen -> GPIO 6
 // Servo 3 = Ellbogen 2 -> entfernt / nicht angeschlossen
 // Servo 4 = Schulter -> GPIO 8
-// Servo 5 = Schulter drehen -> GPIO 9
-const int SERVO_PINS[6] = {4, 5, 6, -1, 8, 9};
-const int SERVO_FALLBACK_PINS[6] = {4, 5, 6, -1, 18, 19};
+// Servo 5 = SchulterDrehen -> GPIO 9
+const int SERVO_PINS[6] = {5, 7, 6, -1, 8, 9};
 const int SERVO_COUNT = 6;
 const int REMOVED_SERVO_INDEX = 3;
 const int MOVE_STEP = 3;
@@ -79,14 +78,11 @@ const int SERVO_STEP_SIZE = 3;
 const int SERVO_STEP_DELAY_MS = 25;
 bool fingerClosed = false;
 
-bool tryAttachServoAtPin(int index, int pin) {
+bool tryAttachServoAtPin(int index, int pin, int initialAngle) {
   if (pin < 0 || pin > 47) {
     Serial.printf("Servo %d: ungültiger GPIO %d\n", index, pin);
     return false;
   }
-
-  pinMode(pin, OUTPUT);
-  digitalWrite(pin, LOW);
 
   s[index].setPeriodHertz(50);
   bool ok = s[index].attach(pin, 500, 2400);
@@ -98,33 +94,37 @@ bool tryAttachServoAtPin(int index, int pin) {
 
   servoValid[index] = true;
   activeServoCount++;
+  pos[index] = clampServoAngle(index, initialAngle);
   s[index].write(pos[index]);
   Serial.printf("Servo %d an GPIO %d erfolgreich aktiviert.\n", index, pin);
   return true;
 }
 
-bool attachServo(int index) {
+bool attachServo(int index, int initialAngle) {
   if (index < 0 || index >= SERVO_COUNT) {
     Serial.printf("Servo %d: ungültiger Index\n", index);
     return false;
   }
 
   const int primaryPin = SERVO_PINS[index];
-  if (tryAttachServoAtPin(index, primaryPin)) {
+  if (tryAttachServoAtPin(index, primaryPin, initialAngle)) {
     return true;
   }
 
-  const int fallbackPin = SERVO_FALLBACK_PINS[index];
-  if (fallbackPin != primaryPin && fallbackPin >= 0 && fallbackPin <= 47) {
-    Serial.printf("Servo %d: wechsle auf sicheren Fallback-GPIO %d\n", index, fallbackPin);
-    if (tryAttachServoAtPin(index, fallbackPin)) {
-      return true;
-    }
-  }
-
   servoValid[index] = false;
-  Serial.printf("Servo %d wurde deaktiviert, weil kein passender GPIO verfügbar ist.\n", index);
+  Serial.printf("Servo %d wurde auf GPIO %d nicht aktiviert; kein Fallback-GPIO konfiguriert.\n",
+                index, primaryPin);
   return false;
+}
+
+bool enableServo(int index, int initialAngle) {
+  if (index < 0 || index >= SERVO_COUNT || index == REMOVED_SERVO_INDEX) {
+    return false;
+  }
+  if (servoValid[index]) {
+    return true;
+  }
+  return attachServo(index, initialAngle);
 }
 
 void setup() {
@@ -154,11 +154,7 @@ void setup() {
   stopRobot();
 
   for (int i = 0; i < SERVO_COUNT; i++) {
-    if (i == REMOVED_SERVO_INDEX) {
-      servoValid[i] = false;
-      continue;
-    }
-    attachServo(i);
+    servoValid[i] = false;
     motionState.target[i] = pos[i];
     motionState.speed[i] = 0;
   }
@@ -166,6 +162,7 @@ void setup() {
   motionState.lastUpdate = 0;
 
   Serial.printf("Aktive Servos: %d von 5\n", activeServoCount);
+  Serial.println("Servos bleiben deaktiviert, bis ein externer Befehl empfangen wird.");
   delay(500);
   printHelp();
 }
@@ -303,12 +300,14 @@ void queueServoMove(int servoIndex, int targetAngle, int speed) {
     return;
   }
 
-  if (!servoValid[servoIndex]) {
-    Serial.printf("Servo %d ist nicht aktiv.\n", servoIndex);
+  targetAngle = clampServoAngle(servoIndex, targetAngle);
+  if (!enableServo(servoIndex, targetAngle)) {
+    Serial.printf("Servo %d konnte nicht aktiviert werden.\n", servoIndex);
     return;
   }
 
-  motionState.target[servoIndex] = clampServoAngle(servoIndex, targetAngle);
+  motionState.target[servoIndex] = targetAngle;
+  pos[servoIndex] = targetAngle;
   motionState.speed[servoIndex] = constrain(speed, 1, 10);
   motionState.active = true;
 }
@@ -601,8 +600,17 @@ void setAllServos(int a, int b, int c, int d, int e, int f) {
     clampServoAngle(5, f)
   };
 
+  // Alle verwendeten Servos zuerst aktivieren. Erst danach werden Winkel
+  // geschrieben, damit Kanalaktivierungen nicht in die Bewegungsphase fallen.
   for (int i = 0; i < 6; i++) {
-    if (!servoValid[i]) {
+    if (i == REMOVED_SERVO_INDEX) {
+      continue;
+    }
+    enableServo(i, target[i]);
+  }
+
+  for (int i = 0; i < 6; i++) {
+    if (i == REMOVED_SERVO_INDEX) {
       continue;
     }
     moveServoSmooth(i, target[i], SERVO_STEP_SIZE, SERVO_STEP_DELAY_MS);
@@ -628,12 +636,20 @@ void moveServoSmooth(int index, int targetAngle, int stepSize, int stepDelayMs) 
     return;
   }
 
+  targetAngle = constrain(targetAngle, 0, 180);
   if (!servoValid[index]) {
-    Serial.printf("Servo %d ist nicht aktiv.\n", index);
+    if (!enableServo(index, targetAngle)) {
+      Serial.printf("Servo %d konnte nicht aktiviert werden.\n", index);
+      return;
+    }
+    pos[index] = targetAngle;
+    s[index].write(pos[index]);
+    delay(50);
+    s[index].write(pos[index]);
+    Serial.printf("Servo %d nach Aktivierung auf %d Grad gehalten\n", index, pos[index]);
     return;
   }
 
-  targetAngle = constrain(targetAngle, 0, 180);
   int current = pos[index];
 
   if (targetAngle > current) {
@@ -655,11 +671,6 @@ void moveServoSmooth(int index, int targetAngle, int stepSize, int stepDelayMs) 
 }
 
 void moveFingerTo(int targetAngle) {
-  if (!servoValid[FINGER_SERVO_INDEX]) {
-    Serial.println("Finger-Servo ist nicht aktiv.");
-    return;
-  }
-
   targetAngle = constrain(targetAngle, FINGER_OPEN_ANGLE, FINGER_CLOSE_ANGLE);
   moveServoSmooth(FINGER_SERVO_INDEX, targetAngle, SERVO_STEP_SIZE, SERVO_STEP_DELAY_MS);
 
@@ -670,8 +681,9 @@ void moveFingerTo(int targetAngle) {
 }
 
 void adaptiveGripFinger() {
-  if (!servoValid[FINGER_SERVO_INDEX]) {
-    Serial.println("Finger-Servo ist nicht aktiv.");
+  if (!servoValid[FINGER_SERVO_INDEX] &&
+      !enableServo(FINGER_SERVO_INDEX, pos[FINGER_SERVO_INDEX])) {
+    Serial.println("Finger-Servo konnte nicht aktiviert werden.");
     return;
   }
 
@@ -731,13 +743,11 @@ void setSingleServoFromSerial(String command) {
     return;
   }
 
-  if (!servoValid[index]) {
-    Serial.printf("Servo %d ist auf diesem Board nicht nutzbar.\n", index);
-    return;
-  }
-
   int target = clampServoAngle(index, angle);
+  Serial.printf("M/S empfangen: Servo %d, Ziel %d, vorher ServoValid=%s, pos=%d\n",
+                index, target, servoValid[index] ? "true" : "false", pos[index]);
   moveServoSmooth(index, target, SERVO_STEP_SIZE, SERVO_STEP_DELAY_MS);
+  Serial.printf("M/S ausgeführt: Servo %d, ist %d\n", index, pos[index]);
 
   if (index == FINGER_SERVO_INDEX) {
     fingerClosed = (pos[index] >= FINGER_GRIP_ANGLE);
