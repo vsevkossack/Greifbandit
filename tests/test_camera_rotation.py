@@ -26,6 +26,14 @@ def test_camera_viewer_draws_reticle_at_frame_center():
     assert tuple(frame[45, 45]) == (0, 0, 0)
 
 
+def test_camera_viewer_finds_largest_dark_object_center():
+    frame = np.full((100, 100, 3), 255, dtype=np.uint8)
+    cv2.rectangle(frame, (10, 10), (29, 29), (0, 0, 0), -1)
+    cv2.rectangle(frame, (60, 60), (89, 89), (0, 0, 0), -1)
+
+    assert camera_viewer.find_largest_dark_object_center(frame) == (74, 74)
+
+
 def test_usb_camera_monitor_rotates_frame_clockwise():
     frame = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
 

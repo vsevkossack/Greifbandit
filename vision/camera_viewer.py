@@ -32,6 +32,49 @@ def draw_reticle(frame):
     return frame
 
 
+def find_largest_dark_object_center(frame):
+    if frame is None:
+        return None
+
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    _, dark_mask = cv2.threshold(
+        gray,
+        0,
+        255,
+        cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU,
+    )
+
+    component_count, labels, stats, centroids = cv2.connectedComponentsWithStats(
+        dark_mask,
+        connectivity=8,
+    )
+    if component_count <= 1:
+        return None
+
+    component_areas = stats[1:, cv2.CC_STAT_AREA]
+    largest_component = int(component_areas.argmax()) + 1
+    if component_areas[largest_component - 1] < 25:
+        return None
+
+    center_x, center_y = centroids[largest_component]
+    return int(round(center_x)), int(round(center_y))
+
+
+def draw_floating_reticle(frame, center):
+    if frame is None or center is None:
+        return frame
+
+    center_x, center_y = center
+    color = (0, 0, 255)
+    line_length = 18
+    circle_radius = 8
+
+    cv2.line(frame, (center_x - line_length, center_y), (center_x + line_length, center_y), color, 2)
+    cv2.line(frame, (center_x, center_y - line_length), (center_x, center_y + line_length), color, 2)
+    cv2.circle(frame, (center_x, center_y), circle_radius, color, 2)
+    return frame
+
+
 def check_camera_connection(url, quiet=False):
     parsed_url = urllib.parse.urlparse(url)
     host = parsed_url.hostname
@@ -126,7 +169,9 @@ def main():
                 
                 if frame is not None:
                     frame = prepare_frame_for_display(frame)
+                    dark_object_center = find_largest_dark_object_center(frame)
                     frame = draw_reticle(frame)
+                    frame = draw_floating_reticle(frame, dark_object_center)
                     # Виводимо картинку у вікно
                     cv2.imshow(args.window, frame)
                     
