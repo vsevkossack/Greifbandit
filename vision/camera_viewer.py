@@ -1,22 +1,101 @@
 import argparse
+import socket
 import sys
 import time
+import urllib.parse
 import urllib.request
-import numpy as np
-import cv2
+
+cv2 = None
 
 
 def prepare_frame_for_display(frame):
     if frame is None:
         return None
-    return cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+    rotated = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+    return cv2.flip(rotated, 1)
+
+
+def draw_reticle(frame):
+    if frame is None:
+        return None
+
+    height, width = frame.shape[:2]
+    center_x = width // 2
+    center_y = height // 2
+    color = (0, 255, 0)
+    line_length = 30
+    circle_radius = 12
+
+    cv2.line(frame, (center_x - line_length, center_y), (center_x + line_length, center_y), color, 2)
+    cv2.line(frame, (center_x, center_y - line_length), (center_x, center_y + line_length), color, 2)
+    cv2.circle(frame, (center_x, center_y), circle_radius, color, 2)
+    return frame
+
+
+def check_camera_connection(url, quiet=False):
+    parsed_url = urllib.parse.urlparse(url)
+    host = parsed_url.hostname
+    if not host:
+        print(f"Invalid camera URL: {url}")
+        return False
+
+    port = parsed_url.port or (443 if parsed_url.scheme == "https" else 80)
+    try:
+        with socket.create_connection((host, port), timeout=2.0):
+            return True
+    except OSError as exc:
+        if host == "192.168.4.1" and not quiet:
+            print(
+                "Camera Wi-Fi is not connected to this computer.\n"
+                "Connect the computer to the camera Wi-Fi network "
+                "(usually 192.168.4.x), then run the viewer again."
+            )
+        elif not quiet:
+            print(f"Camera is unavailable at {host}:{port}: {exc}")
+        return False
 
 
 def main():
+    global cv2
+
     parser = argparse.ArgumentParser(description="Greifbandit ESP32 camera viewer")
     parser.add_argument("--url", default="http://192.168.4", help="URL to the camera stream")
     parser.add_argument("--window", default="Greifbandit Camera", help="Window title")
     args = parser.parse_args()
+
+    try:
+        if check_camera_connection(args.url, quiet=True):
+            print("Camera connected. Starting viewer...")
+        else:
+            print("Waiting for camera Wi-Fi...")
+            print(
+                "Camera Wi-Fi is not connected to this computer.\n"
+                "Connect the computer to the camera Wi-Fi network "
+                "(usually 192.168.4.x), then the viewer will continue automatically."
+            )
+            while not check_camera_connection(args.url, quiet=True):
+                time.sleep(2.0)
+            print("Camera connected. Starting viewer...")
+    except KeyboardInterrupt:
+        print("\nStopped while waiting for the camera.")
+        return 0
+
+    try:
+        import numpy as np
+    except ImportError:
+        print("Missing Python dependency 'numpy'. Install it with: python3 -m pip install numpy")
+        return 1
+
+    try:
+        import cv2 as cv2_module
+    except ImportError:
+        print(
+            "Missing Python dependency 'cv2' (OpenCV).\n"
+            "Install it with: python3 -m pip install opencv-python"
+        )
+        return 1
+
+    cv2 = cv2_module
 
     print("Connecting to:", args.url)
     print("Press 'q' to quit, 's' to save snapshot.")
@@ -27,12 +106,14 @@ def main():
     # Лічильник для розрахунку реальних FPS
     last_time = time.time()
     frame_count = 0
+    frame = None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     while True:
         try:
             # Робимо швидкий одиночний запит до плати
             req = urllib.request.Request(args.url, headers={"User-Agent": "GreifbanditCam/1.0"})
-            with urllib.request.urlopen(req, timeout=2.0) as response:
+            with opener.open(req, timeout=2.0) as response:
                 # Читаємо весь отриманий JPEG-файл у пам'ять
                 img_bytes = response.read()
                 
@@ -45,6 +126,7 @@ def main():
                 
                 if frame is not None:
                     frame = prepare_frame_for_display(frame)
+                    frame = draw_reticle(frame)
                     # Виводимо картинку у вікно
                     cv2.imshow(args.window, frame)
                     
@@ -67,11 +149,15 @@ def main():
             print("Quitting...")
             break
         if key == ord('s'):
+            if frame is None:
+                print("No frame available to save.")
+                continue
             filename = time.strftime("greifbandit_%Y%m%d_%H%M%S.jpg")
             cv2.imwrite(filename, frame)
             print("Saved snapshot:", filename)
 
     cv2.destroyAllWindows()
+    return 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
